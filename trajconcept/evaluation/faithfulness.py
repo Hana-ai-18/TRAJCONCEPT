@@ -13,7 +13,7 @@ ORACLE_MAX_J = 8
 
 
 def is_signed(method):
-    return method.startswith(("ours_", "kernelshap", "lime")) or method == "timing_signed"
+    return method.startswith(("ours_", "kernelshap", "lime")) or method in ("timing_signed", "ace")
 
 
 def relevance_for_pred(method, imp, yhat):

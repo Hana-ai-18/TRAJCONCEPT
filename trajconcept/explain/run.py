@@ -2,6 +2,7 @@ import time
 
 import numpy as np
 
+from .ace import ace
 from .baselines import contralsp, kernelshap, lime_segments, timing, xai4traj
 from .ours import explain_ours, main_key, ours_specs
 from .scorer import Scorer
@@ -71,6 +72,13 @@ def explain_all(cfg, bb, mhats, tier, P, T, pairs, methods, donors):
         imps[name] = contralsp(bb, P[AB], T[AB], J, L, ccfg, SEED)
         runtime[name] = time.time() - t0
         cost[name] = n * ccfg["max_epochs"]
+    if "ace" in methods:
+        c0 = scorer.calls
+        t0 = time.time()
+        M, embed_calls = ace(bb, scorer, P, T, AB, donors, J, L, cfg["ace"], SEED)
+        runtime["ace"] = time.time() - t0
+        imps["ace"] = M
+        cost["ace"] = scorer.calls - c0 + embed_calls
     if "xai4traj" in methods:
         c0 = scorer.calls
         t0 = time.time()

@@ -136,3 +136,36 @@ def test_minirocket_is_reproducible():
     s1 = BlackBox("minirocket", cfg, 3).fit(P[:90], T[:90], y[:90], P[90:], T[90:], y[90:]).s(P, T)
     s2 = BlackBox("minirocket", cfg, 3).fit(P[:90], T[:90], y[:90], P[90:], T[90:], y[90:]).s(P, T)
     assert np.allclose(s1, s2)
+
+
+def test_embeddings_and_segment_patch():
+    from trajconcept.data.segments import bounds
+    from trajconcept.explain.ace import rms_radius, segment_patch
+    rng = np.random.default_rng(1)
+    P = rng.normal(size=(80, 48, 2)).cumsum(1).astype(np.float32)
+    T = np.full(80, 47.0)
+    y = (P[:, -1, 0] > 0).astype(int)
+    cfg = {"minirocket_features": 1000, "L": 48,
+           "train": {"lr_grid": [1e-3], "wd": 1e-4, "batch": 32, "max_epochs": 2, "patience": 2, "min_epochs": 0,
+                     "d_model": 8}}
+    for kind in ("minirocket", "gru"):
+        bb = BlackBox(kind, cfg, 0).fit(P[:60], T[:60], y[:60], P[60:], T[60:], y[60:])
+        E = bb.embed(P[:5], T[:5])
+        assert E.shape[0] == 5 and E.ndim == 2 and np.all(np.isfinite(E))
+    patch = segment_patch(P[0], 3, bounds(48, 8))
+    assert patch.shape == (48, 2) and np.allclose(patch[0], 0)
+    assert abs(rms_radius(patch) - rms_radius(P[0].astype(float))) < 1e-6
+
+
+def test_concept_features_shape():
+    from trajconcept.evaluation.concepts import concept_features, templates_from_segments
+    from trajconcept.data.segments import bounds
+    P, _ = toy_trajectories(8)
+    b = bounds(48, 8)
+    A = np.arange(4)
+    B = np.arange(4, 8)
+    taus = {9: templates_from_segments(P, A, B, np.full(4, 2), np.full(4, 5), b, 9)}
+    c = concept_features(P, taus)
+    assert c.shape == (8, 2) and np.all(np.isfinite(c))
+    c = concept_features(P, taus, ("contrast", "pca"), True)
+    assert c.shape == (8, 8) and np.all(np.isfinite(c))

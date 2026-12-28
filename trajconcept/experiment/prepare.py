@@ -149,6 +149,7 @@ def sweep_config(cfg):
     out["robustness"] = {}
     out["curve_methods"] = []
     out["vocab_controls"] = []
+    out["concept_loop"] = False
     return out
 
 

@@ -55,6 +55,25 @@ def frame(runs):
     return pd.DataFrame(rows)
 
 
+CONCEPT_COLS = ("dB_drop", "A_drop", "dB_closed", "GE", "teach_gain_f", "label_gain_y")
+
+
+def concept_frame(runs, min_delta_B=0.01, min_A=0.55):
+    rows = []
+    for r in runs:
+        loop = r.get("concept_loop") or {}
+        usable = {"dB_drop": (loop.get("deltaB_Q") or 0) > min_delta_B, "A_drop": (loop.get("A_Q") or 0) >= min_A}
+        for m, v in (loop.get("methods") or {}).items():
+            row = {"dataset": r["dataset"], "blackbox": r["blackbox"], "seed": r["seed"], "gate": passes_gate(r),
+                   "method": m, "deltaB_Q": loop.get("deltaB_Q"), "A_Q": loop.get("A_Q")}
+            for k in CONCEPT_COLS:
+                x = v.get(k)
+                if x is not None and np.isfinite(x) and usable.get(k, True):
+                    row[k] = x
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def subset(F, ds, gated):
     s = F[F["dataset"] == ds]
     if gated and ds in GT_DATASETS:

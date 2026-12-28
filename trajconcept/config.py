@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 THIRD_PARTY = os.path.join(ROOT, "third_party")
 DATA_DIR = os.environ.get("TRAJ_DATA_DIR", os.path.join(ROOT, "data"))
 
-MAIN_METHODS = ["ours_lite_sg", "kernelshap", "lime", "xai4traj", "timing", "timing_signed", "contralsp"]
+MAIN_METHODS = ["ours_lite_sg", "kernelshap", "lime", "xai4traj", "timing", "timing_signed", "contralsp", "ace"]
 GT_DATASETS = ["synth_W2", "synth_W3", "geo_W2"]
 REAL_DATASETS = ["mnist_stroke", "hurdat2", "cma_bst", "geolife"]
 
@@ -61,12 +61,16 @@ BASE = {
     "greedy_K": 3,
     "timing": {"n_samples": 50, "num_segments": 5, "min_seg_len": 1, "max_seg_len": 24, "batch": 32},
     "contralsp": {"max_epochs": 500, "lambda_1": 0.001, "lambda_2": 0.01, "lr": 0.01, "sigma": 0.5},
-    "explainers": ["ours_lite_sg", "ours_v18", "kernelshap", "lime", "xai4traj", "timing", "timing_signed", "contralsp",
+    "ace": {"n_pool": 150, "n_concepts": 25},
+    "explainers": ["ours_lite_sg", "ours_v18", "kernelshap", "lime", "xai4traj", "timing", "timing_signed", "contralsp", "ace",
                    "ours_lite_sgg", "ours_lite_ck", "ours_noresid", "ours_removal", "ours_lite_sg_raw",
                    "ours_lite_sg_res", "kernelshap_resid", "lime_resid", "kernelshap_resid_b27", "lime_resid_b27",
                    "kernelshap_lowbudget", "lime_lowbudget", "ours_nosmooth", "ours_mhat_ridge", "ours_mhat_shallow",
                    "ours_mhat_c25", "ours_mhat_c10"],
     "vocab_controls": ["B2o", "B2m"],
+    "concept_loop": True,
+    "concept": {"window_factors": [1.5], "templates": ["cosine"], "interaction": False, "min_gap": 0.05,
+                "min_delta_B": 0.01},
     "sensitivity": {"shift_weight": [0.25, 1.0], "keep_weight": [0.0, 0.5], "mhat_smooth_sigma": [0.2, 0.8]},
     "randomization": {"methods": ["ours_lite_sg", "kernelshap", "lime", "timing_signed"], "n_pairs": 15},
     "robustness": {"methods": ["ours_lite_sg", "kernelshap", "lime", "timing_signed"], "n_pairs": 15, "noise": 0.02},
@@ -114,6 +118,7 @@ SMOKE = {
     "mhat_aug_n": 300,
     "timing": {"n_samples": 10, "num_segments": 5, "min_seg_len": 1, "max_seg_len": 24, "batch": 32},
     "contralsp": {"max_epochs": 20, "lambda_1": 0.001, "lambda_2": 0.01, "lr": 0.01, "sigma": 0.5},
+    "ace": {"n_pool": 40, "n_concepts": 10},
     "randomization": {"methods": ["ours_lite_sg", "kernelshap", "lime", "timing_signed"], "n_pairs": 4},
     "robustness": {"methods": ["ours_lite_sg", "kernelshap", "lime", "timing_signed"], "n_pairs": 4, "noise": 0.02},
     "dev": {"seeds": [0], "datasets": ["synth_W2", "geo_W2"]},
@@ -154,6 +159,7 @@ def stage_config(preset, stage, selection=None):
         cfg["robustness"] = {}
         cfg["curve_methods"] = []
         cfg["vocab_controls"] = []
+        cfg["concept_loop"] = False
         return cfg
     if stage != "final":
         raise ValueError(stage)

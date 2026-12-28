@@ -358,6 +358,36 @@ class BlackBox:
         self.temp = fit_temperature(best[3], y_val)
         self.info = {"C": best[1], "val_loss": best[0], "temperature": self.temp}
 
+    def embed(self, P, T, bs=2048):
+        P = np.asarray(P, np.float32)
+        T = np.asarray(T, np.float64)
+        out = []
+        if self.kind == "minirocket":
+            for i in range(0, len(P), bs):
+                X = self.minirocket_channels(P[i:i + bs], T[i:i + bs])
+                out.append(self.scaler.transform(self.mr.transform(X, self.mr_params)))
+            return np.concatenate(out)
+        net = self.torch_model.net
+        head = [m for m in net.modules() if isinstance(m, nn.Linear)][-1]
+        captured = []
+
+        def keep_input(module, inputs, output):
+            captured.append(inputs[0].detach().cpu())
+
+        hook = head.register_forward_hook(keep_input)
+        dev = device()
+        try:
+            with torch.no_grad():
+                for i in range(0, len(P), bs):
+                    captured.clear()
+                    Pi = torch.tensor(P[i:i + bs]).to(dev)
+                    Ti = torch.tensor(T[i:i + bs], dtype=torch.float32).to(dev)
+                    self.torch_model.s_torch(Pi, Ti)
+                    out.append(captured[-1].numpy()[:len(Pi)])
+        finally:
+            hook.remove()
+        return np.concatenate(out).astype(np.float64)
+
     def s(self, P, T, bs=2048):
         P = np.asarray(P, np.float32)
         T = np.asarray(T, np.float64)

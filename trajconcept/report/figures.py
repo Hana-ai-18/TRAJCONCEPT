@@ -16,12 +16,14 @@ from ..data.segments import bounds
 from .common import load_runs, passes_gate
 
 LABEL = {"ours_lite_sg": "Ours", "kernelshap": "KernelSHAP", "lime": "LIME", "xai4traj": "XAI4Traj",
-         "timing": "TIMING", "timing_signed": "TIMING (signed)", "contralsp": "ContraLSP", "random": "Random"}
+         "timing": "TIMING", "timing_signed": "TIMING (signed)", "contralsp": "ContraLSP", "ace": "ACE",
+         "random": "Random", "oracle": "Oracle"}
 COLOR = {"ours_lite_sg": "#257de0", "kernelshap": "#f47230", "lime": "#00b894", "xai4traj": "#f2a600",
-         "timing": "#ee7fac", "timing_signed": "#008a17", "contralsp": "#6a4ce2", "random": "#8c8c8c"}
+         "timing": "#ee7fac", "timing_signed": "#008a17", "contralsp": "#6a4ce2", "ace": "#9c5b1f",
+         "random": "#8c8c8c", "oracle": "#191919"}
 DS_LABEL = {"synth_W2": "W2", "synth_W3": "W3", "geo_W2": "geo-W2", "mnist_stroke": "MNIST-stroke",
             "geolife": "GeoLife", "hurdat2": "HURDAT2", "cma_bst": "CMA-BST", "synth_W0": "W0"}
-SHOWN = ["ours_lite_sg", "kernelshap", "lime", "timing_signed", "xai4traj", "contralsp"]
+SHOWN = ["ours_lite_sg", "kernelshap", "lime", "timing_signed", "xai4traj", "contralsp", "ace"]
 TEXT = "#191919"
 TEXT2 = "#666666"
 GRID = "#e6e6e6"
@@ -636,9 +638,9 @@ def fig_sweeps(R, out):
 def fig_box_blackbox(R, out, metric="AUPRC_norm"):
     bbs = ["gru", "cnn1d", "transformer", "trajformer", "minirocket"]
     names = ["GRU", "CNN1D", "Transformer", "Trajformer", "MiniRocket"]
-    methods = ["ours_lite_sg", "kernelshap", "lime", "timing_signed", "xai4traj"]
-    fig, ax = plt.subplots(figsize=(7.0, 2.8))
-    w = 0.15
+    methods = ["ours_lite_sg", "kernelshap", "lime", "timing_signed", "xai4traj", "ace"]
+    fig, ax = plt.subplots(figsize=(7.6, 2.8))
+    w = 0.13
     for a, bb in enumerate(bbs):
         for c, m in enumerate(methods):
             v = [loc(r, m, metric) for ds in GT_DATASETS for r in R.by_ds(ds) if r["blackbox"] == bb]
@@ -655,7 +657,7 @@ def fig_box_blackbox(R, out, metric="AUPRC_norm"):
     ax.axhline(0, color=COLOR["random"], ls="--", lw=1)
     ax.set_ylabel("%s (0 = random, 1 = oracle)" % metric.replace("_norm", "").replace("_", "-"))
     ax.grid(axis="y", color=GRID, lw=0.6)
-    ax.legend(handles=[Patch(color=COLOR[m], label=LABEL[m]) for m in methods], ncol=5, fontsize=7.5,
+    ax.legend(handles=[Patch(color=COLOR[m], label=LABEL[m]) for m in methods], ncol=6, fontsize=7.5,
               loc="lower left", bbox_to_anchor=(0, 1.02))
     fig.tight_layout()
     save(fig, out, "fig_box_blackbox_" + metric)
@@ -747,6 +749,74 @@ def fig_summary_heatmap(R, out):
     save(fig, out, "fig_summary_heatmap")
 
 
+CONCEPT_KEYS = {"dB_closed": ("dB_drop", "deltaB_Q", 0.01, "fraction of ΔB recovered by the concept"),
+                "GE": ("A_drop", "A_Q", 0.55, "gap explained (GE, pooled)")}
+
+
+def concept_pairs(R, ds, m, key):
+    drop_key, base_key, threshold, _ = CONCEPT_KEYS[key]
+    drops = []
+    bases = []
+    for r in R.by_ds(ds):
+        loop = r.get("concept_loop") or {}
+        row = (loop.get("methods") or {}).get(m) or {}
+        base = loop.get(base_key)
+        drop = row.get(drop_key)
+        if base is None or drop is None or not np.isfinite(drop):
+            continue
+        if base_key == "A_Q":
+            if base < threshold:
+                continue
+            base = base - 0.5
+        elif base <= threshold:
+            continue
+        drops.append(drop)
+        bases.append(base)
+    return np.array(drops), np.array(bases)
+
+
+def pooled_ratio(drops, bases, seed=0, n_boot=1000):
+    if len(drops) < 2 or bases.sum() <= 0:
+        return float("nan"), float("nan"), float("nan")
+    value = drops.sum() / bases.sum()
+    rng = np.random.default_rng(seed)
+    boot = []
+    for _ in range(n_boot):
+        k = rng.integers(0, len(drops), len(drops))
+        if bases[k].sum() > 0:
+            boot.append(drops[k].sum() / bases[k].sum())
+    lo, hi = np.quantile(boot, [0.025, 0.975])
+    return float(value), float(lo), float(hi)
+
+
+def fig_concept_loop(R, out, key="dB_closed"):
+    datasets = [d for d in GT_DATASETS + ["mnist_stroke", "geolife", "hurdat2", "cma_bst"]
+                if len(concept_pairs(R, d, "ours_lite_sg", key)[0]) >= 2]
+    if not datasets:
+        return
+    methods = MAIN_METHODS + ["random"]
+    w = 0.8 / len(methods)
+    fig, ax = plt.subplots(figsize=(1.25 * len(datasets) + 2.4, 3.0))
+    for a, ds in enumerate(datasets):
+        for c, m in enumerate(methods):
+            value, lo, hi = pooled_ratio(*concept_pairs(R, ds, m, key))
+            if np.isfinite(value):
+                ax.bar(a + (c - (len(methods) - 1) / 2) * w, value, w * 0.9, yerr=[[value - lo], [hi - value]],
+                       color=COLOR[m], capsize=1.2, label=LABEL[m] if a == 0 else None, error_kw={"lw": 0.7})
+        value, _, _ = pooled_ratio(*concept_pairs(R, ds, "oracle", key))
+        if np.isfinite(value):
+            ax.plot([a - 0.42, a + 0.42], [value, value], color=COLOR["oracle"], lw=1.2, ls=":",
+                    label=LABEL["oracle"] if a == 0 else None)
+    ax.axhline(0, color="#999999", lw=0.6)
+    ax.set_xticks(range(len(datasets)))
+    ax.set_xticklabels([DS_LABEL.get(d, d) for d in datasets], fontsize=8)
+    ax.set_ylabel(CONCEPT_KEYS[key][3])
+    ax.grid(axis="y", color=GRID, lw=0.6)
+    legend(ax, fontsize=7, loc="upper left", bbox_to_anchor=(1.01, 1))
+    fig.tight_layout()
+    save(fig, out, "fig_concept_loop_" + key)
+
+
 def figure_jobs():
     extended = GT_DATASETS + ["mnist_stroke", "geolife"]
     jobs = []
@@ -774,6 +844,8 @@ def figure_jobs():
     jobs.append((fig_sanity, ()))
     jobs.append((fig_sensitivity, ()))
     jobs.append((fig_summary_heatmap, ()))
+    jobs.append((fig_concept_loop, ("dB_closed",)))
+    jobs.append((fig_concept_loop, ("GE",)))
     return jobs
 
 

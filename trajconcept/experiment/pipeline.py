@@ -6,7 +6,9 @@ import numpy as np
 from sklearn.inspection import permutation_importance
 from sklearn.model_selection import StratifiedGroupKFold
 
+from ..config import MAIN_METHODS
 from ..evaluation import stats
+from ..evaluation.concepts import concept_loop
 from ..evaluation.detection import detect, invisibility_auc, reliance
 from ..evaluation.faithfulness import DonorBank, fidelity_suite
 from ..evaluation.localization import localization_suite
@@ -70,7 +72,7 @@ def detection_step(data, s, split, cfg, seed):
     res.update(det)
     if "chir" in data:
         res["invisibility_auc"] = invisibility_auc(H, data["chir"], TC, E, seed)
-    return res, pe, dist, mhat
+    return res, pe, dist, mhat, {"gs": gs, "top": top}
 
 
 def pick_explained(pe, dist, cfg, seed):
@@ -82,7 +84,7 @@ def pick_explained(pe, dist, cfg, seed):
     return pe[pick], len(viz)
 
 
-def explanation_step(data, bb, s, mhat, pex, split, cfg, seed, res):
+def explanation_step(data, bb, s, mhat, context, pex, split, cfg, seed, res):
     Ttr, Tval, C, E = split
     P = data["P"]
     T = data["T"]
@@ -132,6 +134,8 @@ def explanation_step(data, bb, s, mhat, pex, split, cfg, seed, res):
     for k in ("ours_dec_total", "ours_dec_H", "ours_dec_beyond"):
         if k in extra:
             arrays["imp_" + k] = extra[k][:n]
+    if cfg.get("concept_loop"):
+        res["concept_loop"] = concept_loop(cfg, data, s, split, context, pex, imps_ab, MAIN_METHODS, seed)
     if cfg.get("vocab_controls") and "win_new" in data:
         controls, control_arrays = vocabulary_controls(data, bb, s, split, cfg, seed, pex)
         res["vocab_control"] = controls
@@ -157,7 +161,7 @@ def vocabulary_controls(data, bb, s, split, cfg, seed, pex):
     for tier in cfg["vocab_controls"]:
         H, names = compute_H(P, T, tier)
         data_v = dict(data, H=H, H_names=names)
-        det, _, _, mhat = detection_step(data_v, s, split, cfg_v, seed)
+        det, _, _, mhat, _ = detection_step(data_v, s, split, cfg_v, seed)
         cfg_t = dict(cfg_v, tier=tier)
         imps, _, _, _ = explain_all(cfg_t, bb, {"base": mhat}, tier, P, T, pex, ["ours_lite_sg"], C)
         imp_a = imps["ours_lite_sg"][:n]
@@ -186,13 +190,13 @@ def run_config(data, bb_kind, seed, cfg, outdir):
     if "P_flip" in data:
         res["reliance"] = reliance(bb, data, s, E, T, cfg["reliance_gate"])
     t1 = time.time()
-    res["detection"], pe, dist, mhat = detection_step(data, s, split, cfg, seed)
+    res["detection"], pe, dist, mhat, context = detection_step(data, s, split, cfg, seed)
     timing["detection"] = time.time() - t1
     arrays = {"pairs_main": pe, "dist_main": dist}
     if len(pe) >= 3:
         t2 = time.time()
         pex, n_viz = pick_explained(pe, dist, cfg, seed)
-        arrays.update(explanation_step(data, bb, s, mhat, pex, split, cfg, seed, res))
+        arrays.update(explanation_step(data, bb, s, mhat, context, pex, split, cfg, seed, res))
         arrays["viz_mask"] = np.arange(len(pex)) < n_viz
         timing["explain"] = time.time() - t2
     else:

@@ -3,11 +3,12 @@ import os
 import numpy as np
 
 from ..config import GT_DATASETS, MAIN_METHODS, REAL_DATASETS, base_config, stage_dir
-from .common import PRIMARY, average_ranks, compare_to_primary, faithful_set, frame, load_runs, mean_std, values
+from .common import PRIMARY, concept_frame, average_ranks, compare_to_primary, faithful_set, frame, load_runs, mean_std, values
 
 LABEL = {
     "ours_lite_sg": "\\textbf{Ours}", "kernelshap": "KernelSHAP", "lime": "LIME", "xai4traj": "XAI4Traj",
-    "timing": "TIMING", "timing_signed": "TIMING (signed)", "contralsp": "ContraLSP", "random": "Random",
+    "timing": "TIMING", "timing_signed": "TIMING (signed)", "contralsp": "ContraLSP", "ace": "ACE (concepts)",
+    "random": "Random", "oracle": "Oracle (true motif window)",
     "ours_v18": "Ours (v18 setting)", "ours_lite_ck": "-- shifted grid",
     "ours_lite_sg_res": "-- consensus (\\(\\tilde s\\) only)", "ours_lite_sg_raw": "-- \\(\\hat m\\) (explain \\(s\\))",
     "ours_removal": "-- consensus \\& smoothing", "ours_noresid": "Occlusion on \\(s\\)",
@@ -201,7 +202,8 @@ def t_main(F, R, cfg, gated):
              "\\{AUPRC, BH-AUC, comp($\\tilde s$)\\}. 23 pre-registered cells: \\{W2, W3, geo-W2\\} $\\times$ "
              "\\{AUPRC, BH-AUC, RMA, comp($\\tilde s$), comp($p$)\\} + \\{MNIST-stroke, GeoLife, HURDAT2, CMA-BST\\} "
              "$\\times$ \\{comp($\\tilde s$), comp($p$)\\}. TIMING and ContraLSP need gradients and are not run on "
-             "MiniRocket. Calls/traj.: measured black-box calls per explained trajectory (median over runs). "
+             "MiniRocket. ACE: Ghorbani et al.\\ (2019) adapted to trajectories (segments as superpixels, penultimate "
+             "black-box representation, 25 k-means concepts, concept importance by removing the concept's segments). Calls/traj.: measured black-box calls per explained trajectory (median over runs). "
              "Bold: best; underline: second best.")
     return table_tex("Overall comparison on the three datasets with ground-truth location (W2, W3, geo-W2; runs "
                      "passing gate R0).", "tab:main", head, rows, "lcccccrr", notes)
@@ -302,7 +304,7 @@ def t_appendix(F, gated):
 
 
 def t_leak(F):
-    methods = ["ours_lite_sg", "kernelshap", "lime", "timing", "timing_signed"]
+    methods = ["ours_lite_sg", "kernelshap", "lime", "timing", "timing_signed", "ace"]
     datasets = ["synth_W0", "mnist_stroke", "geolife", "hurdat2", "cma_bst"]
     datasets = [d for d in datasets if (F["dataset"] == d).any()]
     rows = [[LABEL[m]] for m in methods]
@@ -459,6 +461,53 @@ def t_mhat(F, R, gated):
                      "l" + "c" * 7, notes)
 
 
+CONCEPT_DATASETS = GT_DATASETS + ["mnist_stroke", "geolife", "hurdat2", "cma_bst"]
+
+
+def concept_table(CF, col, direction, caption, label, notes, gated):
+    datasets = []
+    if not CF.empty and col in CF:
+        datasets = [d for d in CONCEPT_DATASETS if (CF["dataset"] == d).any()]
+    methods = MAIN_METHODS + ["random", "oracle"]
+    rows = [[LABEL.get(m, m)] for m in methods]
+    for ds in datasets:
+        stats = {m: mean_std(values(CF, ds, m, col, gated)) for m in methods}
+        mk = rank_marks({m: stats[m][0] for m in MAIN_METHODS}, direction)
+        stars = compare_to_primary(CF, ds, col, direction, MAIN_METHODS, gated)
+        for i, m in enumerate(methods):
+            mu, sd, n = stats[m]
+            if not n:
+                rows[i].append("--")
+            elif m in ("random", "oracle"):
+                rows[i].append(gray(fmt(mu, sd)))
+            else:
+                rows[i].append(deco(fmt(mu, sd), mk.get(m, ""), stars.get(m) == "better"))
+    head = ["Method & " + " & ".join(DS_LABEL.get(d, d) for d in datasets)]
+    return table_tex(caption, label, head, rows, "l" + "c" * len(datasets), notes)
+
+
+def t_concept_db(CF, gated):
+    notes = ("Each method's top segments (strongest evidence for each class, on the explained pairs) are turned into a "
+             "concept feature (matched filter of the aligned segment shape and speed profile), added to $H$, and the "
+             "$H$-only model is refitted. Value: drop of the black box's log-likelihood advantage over the $H$-only "
+             "model ($\\Delta B$, nats per trajectory) on held-out trajectories never used to build the concept; higher = "
+             "the concept carries more of the knowledge the black box uses beyond $H$. Runs where the black box beats $H$ "
+             "($\\Delta B > 0.01$ nats; with ground truth, runs passing gate R0). Random: concepts from random "
+             "segments. Oracle: concept from the true motif window. $^{*}$: Ours significantly higher (paired Wilcoxon, "
+             "Holm).")
+    return concept_table(CF, "dB_drop", 1, "Vocabulary expansion: how much of the black box's advantage over $H$ does "
+                         "the discovered concept recover?", "tab:app-concept", notes, gated)
+
+
+def t_concept_ge(CF, gated):
+    notes = ("Drop of the matched-pair win rate of the beyond-$H$ score, $A_Q - A'_Q$, when the concept is added to $H$ "
+             "(same held-out trajectories), on runs with $A_Q \\geq 0.55$. Higher = the concept explains more of the "
+             "beyond-$H$ ranking. $^{*}$ as in "
+             "Table~\\ref{tab:app-concept}.")
+    return concept_table(CF, "A_drop", 1, "Vocabulary expansion measured by the matched-pair test.",
+                         "tab:app-concept-ge", notes, gated)
+
+
 SUMMARY_COLS = ["AUPRC_new", "AUPRC_norm", "BH_AUC", "BH_AUC_norm", "RMA_new", "RMA_H", "AOPC_comp", "AOPC_comp_norm",
                 "AOPC_comp_resid", "AOPC_comp_resid_norm", "H_leak_rf_rho", "calls"]
 
@@ -483,13 +532,15 @@ def make_tables(preset):
     R = load_runs([stage_dir(preset, "final")])
     R = [r for r in R if not r.get("sweep_kind")]
     F = frame(R)
+    CF = concept_frame(R)
     write_summary(F, os.path.join(out, "summary.csv"), gated)
     builders = [("T1_detection", t_detection, (R,)), ("T2_main", t_main, (F, R, cfg, gated)),
                 ("T3_gt", t_gt, (F, gated)), ("T4_real", t_real, (F,)), ("T5_ablation", t_ablation, (F, R, gated)),
                 ("T6_sanity", t_sanity, (R,)), ("A1_appendix_metrics", t_appendix, (F, gated)),
                 ("A2_leak", t_leak, (F,)), ("A3_sensitivity", t_sensitivity, (F, gated)),
                 ("A4_factorial", t_factorial, (F, gated)), ("A5_vocabulary", t_vocabulary, (R, gated)),
-                ("A6_mhat", t_mhat, (F, R, gated))]
+                ("A6_mhat", t_mhat, (F, R, gated)), ("A7_concept_deltaB", t_concept_db, (CF, gated)),
+                ("A8_concept_GE", t_concept_ge, (CF, gated))]
     done = []
     errors = []
     for name, build, args in builders:
