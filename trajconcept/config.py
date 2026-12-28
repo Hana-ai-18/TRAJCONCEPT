@@ -61,8 +61,8 @@ BASE = {
     "greedy_K": 3,
     "timing": {"n_samples": 50, "num_segments": 5, "min_seg_len": 1, "max_seg_len": 24, "batch": 32},
     "contralsp": {"max_epochs": 500, "lambda_1": 0.001, "lambda_2": 0.01, "lr": 0.01, "sigma": 0.5},
-    "ace": {"n_pool": 150, "n_concepts": 25},
-    "explainers": ["ours_lite_sg", "ours_v18", "kernelshap", "lime", "xai4traj", "timing", "timing_signed", "contralsp", "ace",
+    "ace": {"n_pool": 150, "n_concepts": 25, "min_frac": 0.05},
+    "explainers": ["ours_lite_sg", "ours_v18", "kernelshap", "lime", "xai4traj", "timing", "timing_signed", "contralsp", "ace", "ace_global",
                    "ours_lite_sgg", "ours_lite_ck", "ours_noresid", "ours_removal", "ours_lite_sg_raw",
                    "ours_lite_sg_res", "kernelshap_resid", "lime_resid", "kernelshap_resid_b27", "lime_resid_b27",
                    "kernelshap_lowbudget", "lime_lowbudget", "ours_nosmooth", "ours_mhat_ridge", "ours_mhat_shallow",
@@ -90,6 +90,7 @@ BASE = {
         "select_min_gain": 0.01,
         "select_alpha": 0.05,
         "contralsp_grid": [0.0, 0.001, 0.01],
+        "ace_grid": [10, 25, 50],
     },
     "rank_cells": {
         "gt_metrics": [["AUPRC_norm", 1], ["BH_AUC_norm", 1], ["RMA_new", 1], ["AOPC_comp_resid_norm", 1],
@@ -118,7 +119,7 @@ SMOKE = {
     "mhat_aug_n": 300,
     "timing": {"n_samples": 10, "num_segments": 5, "min_seg_len": 1, "max_seg_len": 24, "batch": 32},
     "contralsp": {"max_epochs": 20, "lambda_1": 0.001, "lambda_2": 0.01, "lr": 0.01, "sigma": 0.5},
-    "ace": {"n_pool": 40, "n_concepts": 10},
+    "ace": {"n_pool": 40, "n_concepts": 10, "min_frac": 0.05},
     "randomization": {"methods": ["ours_lite_sg", "kernelshap", "lime", "timing_signed"], "n_pairs": 4},
     "robustness": {"methods": ["ours_lite_sg", "kernelshap", "lime", "timing_signed"], "n_pairs": 4, "noise": 0.02},
     "dev": {"seeds": [0], "datasets": ["synth_W2", "geo_W2"]},
@@ -151,7 +152,9 @@ def stage_config(preset, stage, selection=None):
         cfg["seeds"] = list(dev["seeds"])
         cfg["run_datasets"] = list(dev["datasets"])
         grid = [x for x in dev["contralsp_grid"] if x != cfg["contralsp"]["lambda_1"]]
-        cfg["explainers"] = list(dev["candidates"]) + ["contralsp"] + ["contralsp_l%g" % x for x in grid]
+        ace_grid = [k for k in dev["ace_grid"] if k != cfg["ace"]["n_concepts"]]
+        cfg["explainers"] = (list(dev["candidates"]) + ["contralsp"] + ["contralsp_l%g" % x for x in grid] + ["ace"]
+                             + ["ace_k%d" % k for k in ace_grid])
         cfg["amp_sweep"] = []
         cfg["J_sweep"] = []
         cfg["sensitivity"] = {}
@@ -168,6 +171,8 @@ def stage_config(preset, stage, selection=None):
     cfg["ours"] = dict(selection["params"])
     if selection.get("contralsp_lambda_1") is not None:
         cfg["contralsp"]["lambda_1"] = float(selection["contralsp_lambda_1"])
+    if selection.get("ace_n_concepts") is not None:
+        cfg["ace"]["n_concepts"] = int(selection["ace_n_concepts"])
     cfg["selection"] = selection
     return cfg
 

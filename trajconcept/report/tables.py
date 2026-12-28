@@ -7,7 +7,9 @@ from .common import PRIMARY, concept_frame, average_ranks, compare_to_primary, f
 
 LABEL = {
     "ours_lite_sg": "\\textbf{Ours}", "kernelshap": "KernelSHAP", "lime": "LIME", "xai4traj": "XAI4Traj",
-    "timing": "TIMING", "timing_signed": "TIMING (signed)", "contralsp": "ContraLSP", "ace": "ACE (concepts)",
+    "timing": "TIMING", "timing_signed": "TIMING (signed)", "contralsp": "ContraLSP", "ace": "ACE (concept-based)",
+    "ace_global": "ACE, global concept importance", "ace_k10": "ACE, 10 concepts", "ace_k25": "ACE, 25 concepts",
+    "ace_k50": "ACE, 50 concepts",
     "random": "Random", "oracle": "Oracle (true motif window)",
     "ours_v18": "Ours (v18 setting)", "ours_lite_ck": "-- shifted grid",
     "ours_lite_sg_res": "-- consensus (\\(\\tilde s\\) only)", "ours_lite_sg_raw": "-- \\(\\hat m\\) (explain \\(s\\))",
@@ -65,6 +67,9 @@ def table_tex(caption, label, head, rows, colspec, notes=None, wide=True):
         s.append(h + " \\\\")
     s.append("\\midrule")
     for r in rows:
+        if r == ["\\midrule"]:
+            s.append("\\midrule")
+            continue
         s.append(" & ".join(r) + " \\\\")
     s += ["\\bottomrule", "\\end{tabular}"]
     if notes:
@@ -96,6 +101,8 @@ def metric_block(F, datasets, metrics, methods, gated, add_random=True):
         stars[(ds, c)] = compare_to_primary(F, ds, c, d, methods, gated)
     rows = []
     for m in methods + (["random"] if add_random else []):
+        if m == "ace" and rows:
+            rows.append(["\\midrule"])
         row = [LABEL.get(m, m)]
         for ds, c, d in cols:
             mu, sd, n = stats[(m, ds, c)]
@@ -173,6 +180,8 @@ def t_main(F, R, cfg, gated):
     mark23 = rank_marks({m: v[0] for m, v in rank23.items()}, -1)
     rows = []
     for m in MAIN_METHODS + ["random"]:
+        if m == "ace":
+            rows.append(["\\midrule"])
         row = [LABEL.get(m, m)]
         if m == "random":
             row += ["--", "--"]
@@ -202,8 +211,12 @@ def t_main(F, R, cfg, gated):
              "\\{AUPRC, BH-AUC, comp($\\tilde s$)\\}. 23 pre-registered cells: \\{W2, W3, geo-W2\\} $\\times$ "
              "\\{AUPRC, BH-AUC, RMA, comp($\\tilde s$), comp($p$)\\} + \\{MNIST-stroke, GeoLife, HURDAT2, CMA-BST\\} "
              "$\\times$ \\{comp($\\tilde s$), comp($p$)\\}. TIMING and ContraLSP need gradients and are not run on "
-             "MiniRocket. ACE: Ghorbani et al.\\ (2019) adapted to trajectories (segments as superpixels, penultimate "
-             "black-box representation, 25 k-means concepts, concept importance by removing the concept's segments). Calls/traj.: measured black-box calls per explained trajectory (median over runs). "
+             "MiniRocket. ACE (Ghorbani et al., 2019), adapted to trajectories and listed separately because it "
+             "explains concepts rather than segments: segments at two resolutions ($J$ and $2J$) play the role of "
+             "multi-resolution superpixels, each resampled to full length and scaled to the trajectory's size; the "
+             "black box's penultimate representation is clustered with k-means (number of concepts tuned on the "
+             "development stage, rare clusters dropped); a concept's importance in a trajectory is the score drop when "
+             "all of its segments there are removed, shared over the segments it covers. Calls/traj.: measured black-box calls per explained trajectory (median over runs). "
              "Bold: best; underline: second best.")
     return table_tex("Overall comparison on the three datasets with ground-truth location (W2, W3, geo-W2; runs "
                      "passing gate R0).", "tab:main", head, rows, "lcccccrr", notes)
@@ -488,7 +501,8 @@ def concept_table(CF, col, direction, caption, label, notes, gated):
 
 def t_concept_db(CF, gated):
     notes = ("Each method's top segments (strongest evidence for each class, on the explained pairs) are turned into a "
-             "concept feature (matched filter of the aligned segment shape and speed profile), added to $H$, and the "
+             "concept feature (maximum plus minimum cosine similarity between the segments' contrast template and the "
+             "trajectory's sliding windows, for the normal-angle and the progress profiles), added to $H$, and the "
              "$H$-only model is refitted. Value: drop of the black box's log-likelihood advantage over the $H$-only "
              "model ($\\Delta B$, nats per trajectory) on held-out trajectories never used to build the concept; higher = "
              "the concept carries more of the knowledge the black box uses beyond $H$. Runs where the black box beats $H$ "
@@ -506,6 +520,31 @@ def t_concept_ge(CF, gated):
              "Table~\\ref{tab:app-concept}.")
     return concept_table(CF, "A_drop", 1, "Vocabulary expansion measured by the matched-pair test.",
                          "tab:app-concept-ge", notes, gated)
+
+
+def t_ace(F, R, gated, preset):
+    from ..config import load_selection
+    variants = [v for v in ["ace", "ace_global"] if (F["method"] == v).any()]
+    metrics = [("AUPRC_norm", 1), ("BH_AUC_norm", 1), ("AOPC_comp_norm", 1)]
+    rows = metric_block(F, GT_DATASETS, metrics, variants, gated, add_random=False)
+    rows = [r for r in rows if r != ["\\midrule"]]
+    for row, v in zip(rows, variants):
+        row.append(median_calls(R, v))
+    head = two_level_head("Variant", GT_DATASETS, ["AUPRC", "BH-AUC", "comp($p$)"])
+    head[0] += " & \\multirow{2}{*}{Calls}"
+    head[1] += " &"
+    sel = load_selection(preset) or {}
+    tuning = sel.get("ace_table") or {}
+    parts = ["%s concepts: %.3f" % (k, v["comp_p_norm"]) for k, v in sorted(tuning.items(), key=lambda kv: int(kv[0]))
+             if v.get("n")]
+    notes = ("Local (row 1, used in all other tables): a concept's importance is measured in each trajectory. Global: "
+             "one importance per concept, averaged over a pool of calibration trajectories, as in the original ACE. "
+             "Scores normalised (0 = random, 1 = oracle). $^{*}$: Ours significantly better (paired Wilcoxon, Holm). "
+             "Calls include the embeddings of the segment patches.")
+    if parts:
+        notes += (" Number of concepts chosen on the development stage by normalised comp($p$), the same rule as "
+                  "ContraLSP's $\\lambda_1$: " + "; ".join(parts) + ".")
+    return table_tex("ACE variants (runs passing gate R0).", "tab:app-ace", head, rows, "l" + "c" * 9 + "r", notes)
 
 
 SUMMARY_COLS = ["AUPRC_new", "AUPRC_norm", "BH_AUC", "BH_AUC_norm", "RMA_new", "RMA_H", "AOPC_comp", "AOPC_comp_norm",
@@ -540,7 +579,7 @@ def make_tables(preset):
                 ("A2_leak", t_leak, (F,)), ("A3_sensitivity", t_sensitivity, (F, gated)),
                 ("A4_factorial", t_factorial, (F, gated)), ("A5_vocabulary", t_vocabulary, (R, gated)),
                 ("A6_mhat", t_mhat, (F, R, gated)), ("A7_concept_deltaB", t_concept_db, (CF, gated)),
-                ("A8_concept_GE", t_concept_ge, (CF, gated))]
+                ("A8_concept_GE", t_concept_ge, (CF, gated)), ("A9_ace", t_ace, (F, R, gated, preset))]
     done = []
     errors = []
     for name, build, args in builders:

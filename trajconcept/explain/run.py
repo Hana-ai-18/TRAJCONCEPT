@@ -19,6 +19,18 @@ def needed_mhats(cfg, methods):
     return keys
 
 
+def ace_variants(cfg, methods):
+    out = {}
+    for name in methods:
+        if name == "ace":
+            out[name] = (cfg["ace"]["n_concepts"], "local")
+        elif name == "ace_global":
+            out[name] = (cfg["ace"]["n_concepts"], "global")
+        elif name.startswith("ace_k"):
+            out[name] = (int(name[len("ace_k"):]), "local")
+    return out
+
+
 def explain_all(cfg, bb, mhats, tier, P, T, pairs, methods, donors):
     J = cfg["J"]
     L = cfg["L"]
@@ -72,13 +84,13 @@ def explain_all(cfg, bb, mhats, tier, P, T, pairs, methods, donors):
         imps[name] = contralsp(bb, P[AB], T[AB], J, L, ccfg, SEED)
         runtime[name] = time.time() - t0
         cost[name] = n * ccfg["max_epochs"]
-    if "ace" in methods:
-        c0 = scorer.calls
+    variants = ace_variants(cfg, methods)
+    if variants:
         t0 = time.time()
-        M, embed_calls = ace(bb, scorer, P, T, AB, donors, J, L, cfg["ace"], SEED)
-        runtime["ace"] = time.time() - t0
-        imps["ace"] = M
-        cost["ace"] = scorer.calls - c0 + embed_calls
+        M, c = ace(bb, scorer, P, T, AB, donors, J, L, cfg["ace"], SEED, variants)
+        imps.update(M)
+        cost.update(c)
+        runtime.update({name: (time.time() - t0) / len(variants) for name in variants})
     if "xai4traj" in methods:
         c0 = scorer.calls
         t0 = time.time()

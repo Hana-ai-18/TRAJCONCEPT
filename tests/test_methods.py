@@ -169,3 +169,27 @@ def test_concept_features_shape():
     assert c.shape == (8, 2) and np.all(np.isfinite(c))
     c = concept_features(P, taus, ("contrast", "pca"), True)
     assert c.shape == (8, 8) and np.all(np.isfinite(c))
+
+
+def test_ace_runs_and_local_importance():
+    from trajconcept.explain.ace import ace, cover_matrix, straighten_runs
+    from trajconcept.data.segments import straighten
+    P, T = toy_trajectories(12)
+    J = 8
+    removed = cover_matrix(J)[2]
+    assert np.allclose(straighten_runs(P[0], removed, bounds(48, 2 * J)), straighten(P[0].astype(float), 2, bounds(48, J)))
+
+    class FakeBox:
+        def embed(self, X, T):
+            X = np.asarray(X, float)
+            return np.stack([np.abs(np.diff(X, 2, axis=1)).sum((1, 2)), X[:, -1, 0], X[:, -1, 1]], 1)
+
+    scorer = SegmentScorer()
+    idx = np.arange(6)
+    acfg = {"n_pool": 6, "n_concepts": 4, "min_frac": 0.05}
+    imps, cost = ace(FakeBox(), scorer, P, T, idx, np.arange(6, 12), J, 48, acfg, 0,
+                     {"ace": (4, "local"), "ace_global": (4, "global")})
+    for name in ("ace", "ace_global"):
+        assert imps[name].shape == (6, J) and np.all(np.isfinite(imps[name])) and cost[name] > 0
+    M = np.abs(imps["ace"])
+    assert np.all(M[:, 2] >= np.median(M, 1)) and np.all(M.sum(1) > 0)

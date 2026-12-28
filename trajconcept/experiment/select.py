@@ -58,6 +58,20 @@ def contralsp_table(runs, cfg):
     return table
 
 
+def ace_table(runs, cfg):
+    default = cfg["ace"]["n_concepts"]
+    table = {}
+    for k in cfg["dev"]["ace_grid"]:
+        name = "ace" if k == default else "ace_k%d" % k
+        vals = []
+        for r in runs:
+            v = (r.get("fidelity_suite") or {}).get(name, {}).get("AOPC_comp_norm")
+            if v is not None and np.isfinite(v):
+                vals.append(v)
+        table[k] = {"method": name, "n": len(vals), "comp_p_norm": float(np.mean(vals)) if vals else float("nan")}
+    return table
+
+
 def select(preset):
     cfg = base_config(preset)
     dev = cfg["dev"]
@@ -76,9 +90,13 @@ def select(preset):
     lam = contralsp_table(runs, cfg)
     valid_lam = {k: v for k, v in lam.items() if v["n"]}
     lam_best = max(valid_lam, key=lambda k: valid_lam[k]["comp_p_norm"]) if valid_lam else None
+    ace_t = ace_table(runs, cfg)
+    valid_ace = {k: v for k, v in ace_t.items() if v["n"]}
+    ace_best = max(valid_ace, key=lambda k: valid_ace[k]["comp_p_norm"]) if valid_ace else None
     sel = {"created": datetime.datetime.now().isoformat(timespec="seconds"), "rule": dev, "table": rows,
            "ours": chosen, "params": dev["candidates"][chosen], "contralsp_table": lam,
-           "contralsp_lambda_1": lam_best, "n_dev_configs_gate": len(gt), "n_dev_configs_all": len(runs)}
+           "contralsp_lambda_1": lam_best, "ace_table": ace_t, "ace_n_concepts": ace_best,
+           "n_dev_configs_gate": len(gt), "n_dev_configs_all": len(runs)}
     with open(selection_path(preset), "w", encoding="utf-8") as fh:
         json.dump(sel, fh, indent=1, ensure_ascii=False, default=float)
     print("%d development runs pass gate R0" % len(gt))
@@ -86,4 +104,5 @@ def select(preset):
         print("  %-16s score %.4f  gain %+.4f  p = %.3g  n = %d" % (r["cand"], r["score"], r["gain_vs_v18"], r["p"], r["n"]))
     print("chosen: %s %s" % (chosen, dev["candidates"][chosen]))
     print("ContraLSP lambda_1: %s" % lam_best)
+    print("ACE concepts: %s" % ace_best)
     return sel
